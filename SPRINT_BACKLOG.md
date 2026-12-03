@@ -183,6 +183,18 @@ Answer one question: can a call graph built on the TypeScript compiler API follo
 - A note in `docs/validation.md`: what resolved, what did not, the schema changes needed, and a go/no-go for a full analyzer.
 - Before starting, name a real TS service to validate against. Without one, the result rests on fixtures only.
 
+
+## M6: Viewer polish
+
+### CFM-601: Package map, layer colours, zoom buttons and minimap ✅ (2026-12-03; owner asked for a codeflow-like look and chose amber over neon green; click-through on di-interface, flow, evil, dynamic and body, dark + light, 390 px, 0 console errors)
+**Files:** `web/viewer.{js,css}`, `internal/report/report.go`
+**AC:**
+- A **Package map** tab draws module packages with Cytoscape's built-in `cose`, seeded so the layout is the same on every open. Edges fold `calls` per package pair with a count and the best confidence as line style.
+- Tapping a package highlights it and its neighbours and lists its functions. A function opens its Call Tree. Tapping an edge lists its calls, and each opens the edge detail.
+- Layer colours (handler, service, repository) come from the package name. They never create, hide or resolve an edge.
+- Zoom in, zoom out and fit buttons, a collapsible layer key and a click-to-pan minimap. Every control works by keyboard except the minimap, which only repeats what pan and zoom already do.
+- No schema change and no new vendored library.
+
 ---
 
 ## Definition of done (every task)

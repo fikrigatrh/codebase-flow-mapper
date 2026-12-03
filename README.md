@@ -6,7 +6,8 @@ CFM is a single Go binary. Point it at a Go module and it writes one self-contai
 
 - pick an HTTP endpoint and follow middleware → handler → service → repository, **through interfaces wired by DI**;
 - pick any function and see its callees, or its callers back up to the endpoints that reach it;
-- view a call path as a **Call Tree** or as a **Flowchart** with branches, loops and returns.
+- view a call path as a **Call Tree** or as a **Flowchart** with branches, loops and returns;
+- see the whole module as a **Package map**: packages coloured by layer (handler, service, repository, guessed from the package name) and the calls between them, with zoom buttons and a minimap.
 
 There is no server, database, account, AI or network call, and CFM never runs any of the target project's code.
 
