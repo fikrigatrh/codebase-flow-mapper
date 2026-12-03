@@ -73,6 +73,7 @@ Fiber v3 and other routers produce an `ROUTER_UNSUPPORTED` diagnostic.
 | FR-18 | Filters | Hide or show external calls (hidden by default), low-confidence edges and unresolved nodes |
 | FR-19 | Generated files | If `wire_gen.go` or an in-module generated package (swag `docs`) is missing, warn and show a blocker banner with the exact command to run. CFM never runs generators itself (M0 finding: 0 interface hops resolve without `wire_gen.go`) |
 | FR-20 | Helper noise | Repeated callees are deduped per parent, and there's a package filter with shared/error/utils-style packages hidden by default (ARCHITECTURE §5) |
+| FR-21 | Package map | A force-laid overview of module packages and the calls between them, with layer colours guessed from package names, zoom buttons and a minimap (CFM-601) |
 
 ### 5.4 Non-functional
 

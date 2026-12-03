@@ -44,13 +44,14 @@ var page = template.Must(template.New("report").Parse(`<!doctype html>
 <ul id="list" role="listbox" aria-label="Results"></ul>
 </nav>
 <main>
-<div class="toolbar" id="toolbar" hidden>
-<button type="button" id="overview">All routes</button>
+<div class="toolbar" id="toolbar">
 <div class="seg" role="tablist" aria-label="View">
-<button type="button" role="tab" id="view-tree" aria-selected="true" aria-controls="graph">Call Tree</button>
-<button type="button" role="tab" id="view-flow" aria-selected="false" aria-controls="graph">Flowchart</button>
+<button type="button" role="tab" id="view-routes" aria-selected="true" aria-controls="graph">Routes</button>
+<button type="button" role="tab" id="view-pkgs" aria-selected="false" aria-controls="graph">Package map</button>
+<button type="button" role="tab" id="view-tree" aria-selected="false" aria-controls="graph" disabled title="Pick an endpoint or function first">Call Tree</button>
+<button type="button" role="tab" id="view-flow" aria-selected="false" aria-controls="graph" disabled title="Pick an endpoint or function first">Flowchart</button>
 </div>
-<div id="tree-controls" class="controls">
+<div id="tree-controls" class="controls" hidden>
 <div class="seg" role="group" aria-label="Direction">
 <button type="button" id="mode-callees" aria-pressed="true">Callees</button>
 <button type="button" id="mode-callers" aria-pressed="false">Callers</button>
@@ -59,12 +60,27 @@ var page = template.Must(template.New("report").Parse(`<!doctype html>
 <label class="check"><input type="checkbox" id="f-low" checked> Low confidence</label>
 <label class="check"><input type="checkbox" id="f-unresolved" checked> Unresolved</label>
 <details id="pkgs"><summary id="pkgs-sum">Packages</summary><div id="pkg-list"></div></details>
-<span class="legend muted">Lines: solid high · dashed medium · dotted low or unknown</span>
 </div>
+<span class="legend muted">Lines: solid high · dashed medium · dotted low or unknown</span>
 <p id="tree-note" class="muted"></p>
 </div>
 <div class="canvas">
 <div id="graph" role="img" aria-label="Call graph"></div>
+<div class="canvas-tools" role="group" aria-label="Zoom">
+<button type="button" id="zoom-in" aria-label="Zoom in">+</button>
+<button type="button" id="zoom-out" aria-label="Zoom out">−</button>
+<button type="button" id="zoom-fit" aria-label="Fit graph to view">Fit</button>
+</div>
+<details class="key" id="key" open><summary>Layers</summary>
+<ul>
+<li><span class="sw sw-handler"></span>handler</li>
+<li><span class="sw sw-service"></span>service</li>
+<li><span class="sw sw-repo"></span>repository</li>
+<li><span class="sw"></span>other</li>
+</ul>
+<p class="muted">Guessed from the package name.</p>
+</details>
+<canvas id="minimap" aria-hidden="true"></canvas>
 <p id="status">Loading graph…</p>
 </div>
 </main>

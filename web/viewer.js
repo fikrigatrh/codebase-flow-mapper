@@ -45,6 +45,22 @@
 
   function label(n) { return n.kind === "endpoint" ? n.method + " " + n.path : n.name; }
   function where(loc) { return loc ? loc.file + ":" + loc.line : ""; }
+  // Layer only colours a node; it never creates or hides an edge.
+  // ponytail: name heuristic on the last path element; a schema field if analyzers learn real layers.
+  var LAYERS = {
+    handler: /^(handlers?|controllers?|http|rest|delivery|transport|routers?|routes|grpc)$/,
+    service: /^(services?|usecases?|app|application|domain|logic|biz|core)$/,
+    repo: /^(repos?|repository|repositories|store|storage|db|dao|persistence|postgres|mysql|mongo|redis)$/
+  };
+  function pkgLayer(pkg) {
+    var last = (pkg || "").split("/").pop();
+    for (var k in LAYERS) if (LAYERS[k].test(last)) return k;
+    return "";
+  }
+  function layerOf(n) { return n && n.kind === "function" ? pkgLayer(n.pkg) : ""; }
+  function relPkg(pkg) {
+    return pkg === g.module ? pkg.split("/").pop() : pkg.indexOf(g.module + "/") === 0 ? pkg.slice(g.module.length + 1) : pkg;
+  }
 
   // ---- editor links (FR-17): only when the report was built with --editor ----
   var editor = root.dataset.editor;
@@ -361,8 +377,22 @@
   // only shows details (showNode), so the tree the user is reading stays put.
   function select(id) {
     if (!byId[id]) return;
+    if (view === "routes" || view === "pkgs") view = "tree";
     setRoot(id);
     showNode(id);
+  }
+  function showPkg(p) {
+    var ids = pkgFns[p], l = pkgLayer(p), sec = el("section"), ul = el("ul", "edges");
+    sec.append(el("h3", "", "Functions (" + ids.length + ")"));
+    ids.forEach(function (id) { var li = el("li"); li.append(nodeButton(id)); ul.append(li); });
+    sec.append(ul);
+    detail.replaceChildren(el("h2", "mono", relPkg(p)),
+      dl([["Kind", "package"], ["Layer", l === "repo" ? "repository" : l || "other"], ["Import path", p, true]]), sec);
+  }
+  function showDeps(d) {
+    detail.replaceChildren(el("h2", "mono", relPkg(d.from) + " → " + relPkg(d.to)),
+      el("p", "muted", "Calls from the first package into the second. Pick one to see how it was resolved."),
+      edgeList("Calls", d.edges, "target"));
   }
   function showNode(id) {
     var n = byId[id];
@@ -426,9 +456,9 @@
     ban.hidden = false;
   }
 
-  // ---- route map (overview, shown until something is selected) ----
+  // ---- route map (overview) ----
   function nodeEl(id, l, extra) {
-    var d = { id: id, ref: extra.ref, label: l, kind: extra.kind, w: l.length * 7.3 + 16, h: 22 }; // 12px monospace ≈ 7.3px per char
+    var d = { id: id, ref: extra.ref, label: l, kind: extra.kind, layer: layerOf(byId[extra.ref]), w: l.length * 7.3 + 16, h: 22 }; // 12px monospace ≈ 7.3px per char
     return { data: d, classes: extra.cls || "" };
   }
   var routeEls = [], used = {};
@@ -442,10 +472,33 @@
     routeEls.push({ data: { source: e.source, target: e.target, conf: e.confidence, label: "" } });
   });
 
+  // ---- package map: module packages as nodes, cross-package calls folded into one edge per pair ----
+  var CONF = { high: 0, medium: 1, low: 2, unknown: 3 };
+  var pkgFns = {}, pkgEls = [], deps = {};
+  g.nodes.forEach(function (n) { if (n.kind === "function" && n.pkg) (pkgFns[n.pkg] = pkgFns[n.pkg] || []).push(n.id); });
+  g.edges.forEach(function (e) {
+    var a = byId[e.source].pkg, b = byId[e.target].pkg;
+    if (e.kind !== "calls" || byId[e.source].kind !== "function" || byId[e.target].kind !== "function" || a === b) return;
+    var k = a + "|" + b;
+    (deps[k] = deps[k] || { from: a, to: b, edges: [] }).edges.push(e);
+  });
+  var pkgNames = Object.keys(pkgFns).sort();
+  pkgNames.forEach(function (p, i) {
+    // Seeded on a circle in name order so the force layout gives the same picture every time.
+    var size = 24 + 10 * Math.sqrt(pkgFns[p].length), a = 2 * Math.PI * i / pkgNames.length, r = 40 * pkgNames.length;
+    pkgEls.push({ data: { id: "pkg:" + p, pkg: p, kind: "pkg", layer: pkgLayer(p), label: relPkg(p), w: size, h: size },
+      position: { x: r * Math.cos(a), y: r * Math.sin(a) } });
+  });
+  Object.keys(deps).sort().forEach(function (k) {
+    var d = deps[k], n = d.edges.length, best = "unknown";
+    d.edges.forEach(function (e) { if (CONF[e.confidence] < CONF[best]) best = e.confidence; });
+    pkgEls.push({ data: { source: "pkg:" + d.from, target: "pkg:" + d.to, conf: best, deps: d, w: 1 + Math.log2(n),
+      label: n + (n > 1 ? " calls" : " call") + (best === "high" ? "" : " · " + best) }, classes: "dep" });
+  });
+
   // ---- call tree ----
   var MAX_TREE = 400; // ponytail: hard cap keeps dagre fast; lift it if real trees need more
   var DEPTH = 3;
-  var CONF = { high: 0, medium: 1, low: 2, unknown: 3 };
   var tree = { root: null, mode: "callees", open: {} };
   var filters = { external: true, low: true, unresolved: true };
   var pkgOn = {}; // user choices survive re-rooting
@@ -539,7 +592,7 @@
   }
 
   // ---- flowchart (ARCHITECTURE §5) ----
-  var view = "tree", flowRoot = null, flowOpen = {};
+  var view = "routes", flowRoot = null, flowOpen = {};
   var siteEdges = {};
   g.edges.forEach(function (e) {
     if (e.siteId) (siteEdges[e.source + "|" + e.siteId] = siteEdges[e.source + "|" + e.siteId] || []).push(e);
@@ -574,6 +627,7 @@
         d.h = 22;
       }
       d.label = l;
+      d.layer = layerOf(byId[d.edge ? d.edge.target : d.ref]);
       els.push({ data: d });
       if (seq >= MAX_TREE) cut = true;
       return id;
@@ -655,19 +709,29 @@
     return buildFlow(fn);
   }
 
+  var NO_ROUTES = "No endpoints were found. Pick a function on the left to see its call tree, and check the diagnostics in the JSON for unsupported routers or load errors.";
   function draw() {
     if (!cy) return;
-    var els = !tree.root ? routeEls : view === "flow" ? flowEls() : buildTree();
-    $("toolbar").hidden = !tree.root;
+    ["routes", "pkgs", "tree", "flow"].forEach(function (x) {
+      var b = $("view-" + x);
+      b.setAttribute("aria-selected", String(x === view));
+      if (x === "tree" || x === "flow") { b.disabled = !tree.root; b.title = tree.root ? "" : "Pick an endpoint or function first"; }
+    });
+    var els = view === "routes" ? routeEls : view === "pkgs" ? pkgEls : view === "flow" ? flowEls() : buildTree();
     $("tree-controls").hidden = view !== "tree";
-    if (tree.root) status.hidden = true;
-    $("graph").setAttribute("aria-label", !tree.root ? "Route map: endpoints and their handlers"
+    if (view === "routes" || view === "pkgs") {
+      $("tree-note").textContent = view === "pkgs" && !pkgEls.length ? "No functions with a package in this graph." : "";
+    }
+    if (view === "routes" && !routeEls.length) show(NO_ROUTES, false); else status.hidden = true;
+    $("graph").setAttribute("aria-label", view === "routes" ? "Route map: endpoints and their handlers"
+      : view === "pkgs" ? "Package map: packages and the calls between them"
       : view === "flow" ? "Flowchart of " + label(byId[flowRoot])
       : (tree.mode === "callers" ? "Callers of " : "Calls from ") + label(byId[tree.root]));
     cy.batch(function () { cy.elements().remove(); cy.add(els); });
-    var flow = tree.root && view === "flow";
-    cy.layout({ name: "dagre", rankDir: flow ? "TB" : "LR", nodeSep: flow ? 24 : 8, rankSep: flow ? 36 : tree.root ? 60 : 80 }).run();
-    if (tree.root && !flow) {
+    var flow = view === "flow";
+    cy.layout(view === "pkgs" ? { name: "cose", randomize: false, animate: false, nodeDimensionsIncludeLabels: true, idealEdgeLength: 90, nodeRepulsion: 9000 }
+      : { name: "dagre", rankDir: flow ? "TB" : "LR", nodeSep: flow ? 24 : 8, rankSep: flow ? 36 : view === "tree" ? 60 : 80 }).run();
+    if (view === "tree") {
       var keep = cy.nodes().filter(function (x) { return x.data("ref") === selected; })[0]; // the selection survives a tab switch
       (keep || cy.getElementById("r")).select();
     }
@@ -681,11 +745,9 @@
   function setView(v) {
     view = v;
     if (v === "flow" && selected !== flowRoot) { flowRoot = selected || tree.root; flowOpen = {}; }
-    ["tree", "flow"].forEach(function (x) { $("view-" + x).setAttribute("aria-selected", String(x === v)); });
     draw();
   }
-  $("view-tree").addEventListener("click", function () { setView("tree"); });
-  $("view-flow").addEventListener("click", function () { setView("flow"); });
+  ["routes", "pkgs", "tree", "flow"].forEach(function (x) { $("view-" + x).addEventListener("click", function () { setView(x); }); });
   function setMode(m) {
     tree.mode = m;
     tree.open = {};
@@ -694,7 +756,6 @@
   }
   $("mode-callees").addEventListener("click", function () { setMode("callees"); });
   $("mode-callers").addEventListener("click", function () { setMode("callers"); });
-  $("overview").addEventListener("click", function () { tree.root = null; draw(); });
   ["external", "low", "unresolved"].forEach(function (f) {
     $("f-" + f).addEventListener("change", function (e) { filters[f] = e.target.checked; draw(); });
   });
@@ -710,7 +771,11 @@
         "border-width": 1, "border-color": css("--line") } },
       { selector: "node[kind = 'endpoint']", style: { "border-color": css("--muted") } },
       { selector: "node[kind = 'external'], node[kind = 'unresolved'], node.helper", style: { color: css("--muted") } },
-      { selector: "node.more", style: { "border-color": css("--muted"), "border-style": "double", "border-width": 3 } },
+      { selector: "node[layer = 'handler']", style: { "border-color": css("--l-handler"), "border-width": 2 } },
+      { selector: "node[layer = 'service']", style: { "border-color": css("--l-service"), "border-width": 2 } },
+      { selector: "node[layer = 'repo']", style: { "border-color": css("--l-repo"), "border-width": 2 } },
+      { selector: "node.more", style: { "border-style": "double", "border-width": 3 } },
+      { selector: "node.more[layer = '']", style: { "border-color": css("--muted") } },
       { selector: "node.backref", style: { "border-style": "dashed" } },
       { selector: "node.helper", style: { "border-width": 0, "background-opacity": 0 } },
       { selector: "node[kind = 'diamond']", style: { shape: "diamond", "text-wrap": "wrap", "text-max-width": 130, "font-size": 11 } },
@@ -718,19 +783,72 @@
       { selector: "node[kind = 'cluster']", style: {
         "background-color": css("--bg"), "border-style": "dashed", "text-valign": "top", "text-halign": "center",
         "text-margin-y": -4, color: css("--muted"), padding: 12 } },
-      { selector: "node:selected", style: { "border-color": css("--accent"), "border-width": 2 } },
+      { selector: "node[kind = 'pkg']", style: {
+        shape: "ellipse", "text-valign": "bottom", "text-margin-y": 4, "background-color": css("--muted"),
+        "background-opacity": 0.25, "border-color": css("--muted"), "border-width": 2,
+        "text-background-color": css("--bg"), "text-background-opacity": 0.85, "text-background-padding": 2 } },
+      { selector: "node[kind = 'pkg'][layer = 'handler']", style: { "background-color": css("--l-handler"), "border-color": css("--l-handler") } },
+      { selector: "node[kind = 'pkg'][layer = 'service']", style: { "background-color": css("--l-service"), "border-color": css("--l-service") } },
+      { selector: "node[kind = 'pkg'][layer = 'repo']", style: { "background-color": css("--l-repo"), "border-color": css("--l-repo") } },
+      { selector: "node:selected", style: { "border-color": css("--accent"), "border-width": 3 } },
       { selector: "edge", style: {
         width: 1, "curve-style": "bezier", "target-arrow-shape": "triangle",
         "line-color": css("--muted"), "target-arrow-color": css("--muted"),
         label: "data(label)", "font-size": 10, color: css("--muted"), 
         "text-background-color": css("--bg"), "text-background-opacity": 1, "text-background-padding": 2 } },
       { selector: "edge[conf = 'high']", style: { label: "" } }, // solid line already says high; label only the doubtful ones
+      { selector: "edge.dep", style: { label: "data(label)", width: "data(w)", "control-point-step-size": 48 } }, // A→B and B→A stay apart
       { selector: "edge[conf = 'medium']", style: { "line-style": "dashed" } },
       { selector: "edge[conf = 'low'], edge[conf = 'unknown']", style: { "line-style": "dotted" } },
       { selector: "edge.helper", style: { "line-style": "dotted", "target-arrow-shape": "none" } },
       { selector: "edge.hit", style: { width: 2.5, "line-color": css("--accent"), "target-arrow-color": css("--accent"), color: css("--text") } },
-      { selector: "edge.miss", style: { opacity: 0.3 } }
+      { selector: "edge.miss", style: { opacity: 0.3 } },
+      { selector: ".faded", style: { opacity: 0.15 } }
     ];
+  }
+
+  // ---- zoom buttons and minimap ----
+  function canvasTools() {
+    function zoomBy(f) { cy.zoom({ level: cy.zoom() * f, renderedPosition: { x: cy.width() / 2, y: cy.height() / 2 } }); }
+    $("zoom-in").addEventListener("click", function () { zoomBy(1.25); });
+    $("zoom-out").addEventListener("click", function () { zoomBy(0.8); });
+    $("zoom-fit").addEventListener("click", function () { cy.fit(undefined, 30); });
+    if (window.matchMedia && matchMedia("(max-width: 900px)").matches) $("key").open = false; // the short canvas needs the room
+    var mm = $("minimap"), ctx = mm.getContext && mm.getContext("2d"), W = 176, H = 118, map = null, queued = false;
+    if (!ctx) { mm.hidden = true; return; }
+    var dpr = window.devicePixelRatio || 1;
+    mm.width = W * dpr;
+    mm.height = H * dpr;
+    function paint() {
+      queued = false;
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.clearRect(0, 0, W, H);
+      var bb = cy.elements().boundingBox();
+      mm.hidden = !cy.nodes().length;
+      if (mm.hidden) { map = null; return; }
+      var k = Math.min((W - 8) / (bb.w || 1), (H - 8) / (bb.h || 1));
+      map = { k: k, x: (W - bb.w * k) / 2 - bb.x1 * k, y: (H - bb.h * k) / 2 - bb.y1 * k };
+      cy.nodes().forEach(function (n) {
+        if (n.isParent()) return;
+        var b = n.boundingBox({ includeLabels: false });
+        ctx.globalAlpha = n.hasClass("faded") ? 0.2 : 1;
+        ctx.fillStyle = n.style("border-color");
+        ctx.fillRect(b.x1 * k + map.x, b.y1 * k + map.y, Math.max(2, b.w * k), Math.max(2, b.h * k));
+      });
+      var ex = cy.extent();
+      ctx.globalAlpha = 1;
+      ctx.strokeStyle = css("--accent");
+      ctx.strokeRect(ex.x1 * k + map.x, ex.y1 * k + map.y, ex.w * k, ex.h * k);
+    }
+    cy.on("render", function () { if (!queued) { queued = true; requestAnimationFrame(paint); } });
+    function panTo(ev) {
+      if (!map) return;
+      var r = mm.getBoundingClientRect(), z = cy.zoom();
+      var gx = (ev.clientX - r.left - map.x) / map.k, gy = (ev.clientY - r.top - map.y) / map.k;
+      cy.pan({ x: cy.width() / 2 - gx * z, y: cy.height() / 2 - gy * z });
+    }
+    mm.addEventListener("pointerdown", function (e) { mm.setPointerCapture(e.pointerId); panTo(e); });
+    mm.addEventListener("pointermove", function (e) { if (mm.hasPointerCapture(e.pointerId)) panTo(e); });
   }
 
   renderList();
@@ -739,9 +857,16 @@
   } else {
     status.hidden = true;
     cy = cytoscape({ container: $("graph"), style: style(), maxZoom: 1.25 }); // a 3-node graph would otherwise fit to giant labels
+    cy.on("tap", function (ev) { if (ev.target === cy) cy.elements().removeClass("faded"); });
     cy.on("tap", "node", function (ev) {
       var d = ev.target.data();
-      if (!tree.root) { select(d.ref); return; }
+      if (view === "routes") { select(d.ref); return; }
+      if (view === "pkgs") { // like a blast radius: keep the package and its direct neighbours lit
+        cy.elements().addClass("faded");
+        ev.target.closedNeighborhood().removeClass("faded");
+        showPkg(d.pkg);
+        return;
+      }
       if (view === "flow") {
         if (d.edge) showEdge(d.edge); else if (d.step) showStep(d.step, d.fn); else if (d.ref) showNode(d.ref);
         if (d.key) { flowOpen[d.key] = !flowOpen[d.key]; draw(); }
@@ -756,9 +881,13 @@
         cy.getElementById(d.id).select();
       }
     });
-    cy.on("tap", "edge", function (ev) { if (ev.target.data("edge")) showEdge(ev.target.data("edge")); });
+    cy.on("tap", "edge", function (ev) {
+      var d = ev.target.data();
+      if (d.deps) showDeps(d.deps); else if (d.edge) showEdge(d.edge);
+    });
+    canvasTools();
+    if (!routeEls.length && pkgEls.length) view = "pkgs";
     draw();
-    if (!routeEls.length) show("No endpoints were found. Pick a function on the left to see its call tree, and check the diagnostics in the JSON for unsupported routers or load errors.", false);
   }
   if (!g.nodes.some(function (n) { return n.kind === "endpoint"; }) && g.nodes.length) setKind("function");
 
